@@ -1,10 +1,297 @@
-﻿using System;
+﻿// USINGS ORGANIZADOS NO TOPO DO ARQUIVO
+using System;
 using System.Collections.Generic;
+using System.Diagnostics; // Necessário para Process.Start
 using System.IO;
 using System.Linq;
+using QuestPDF.Fluent;
+using QuestPDF.Helpers;
+using QuestPDF.Infrastructure;
+
+
 
 namespace Listacomstruct
 {
+    // Adicione esta nova classe abaixo da classe RelatorioVendasDocument
+    internal class RelatorioEstoqueDocument : IDocument
+    {
+        private readonly List<Program.Calcado> _calcados;
+        private readonly List<Program.Acessorio> _acessorios;
+
+        public RelatorioEstoqueDocument(List<Program.Calcado> calcados, List<Program.Acessorio> acessorios)
+        {
+            _calcados = calcados;
+            _acessorios = acessorios;
+        }
+
+        public DocumentMetadata GetMetadata() => DocumentMetadata.Default;
+
+        public void Compose(IDocumentContainer container)
+        {
+            container
+                .Page(page =>
+                {
+                    page.Margin(50);
+                    page.Header().Element(ComposeHeader);
+                    page.Content().Element(ComposeContent);
+                    page.Footer().AlignCenter().Text(x => { x.Span("Página "); x.CurrentPageNumber(); x.Span(" de "); x.TotalPages(); });
+                });
+        }
+
+        void ComposeHeader(IContainer container)
+        {
+            container.Row(row =>
+            {
+                row.RelativeItem().Column(column =>
+                {
+                    column.Item().Text("Top Calçados").SemiBold().FontSize(24).FontColor(Colors.Blue.Darken4);
+                    column.Item().Text("Relatório de Estoque Completo").FontSize(20).SemiBold().FontColor(Colors.Blue.Medium);
+                    column.Item().Text($"Gerado em: {DateTime.Now:dd/MM/yyyy HH:mm:ss}").FontSize(10);
+                });
+            });
+        }
+
+        void ComposeContent(IContainer container)
+        {
+            container.PaddingVertical(40).Column(column =>
+            {
+                column.Spacing(25); // Espaço entre os elementos
+
+                // Tabela de Calçados
+                column.Item().Element(ComposeCalcadosTable);
+
+                // Tabela de Acessórios
+                column.Item().Element(ComposeAcessoriosTable);
+
+                // Sumário com o valor total do estoque
+                column.Item().Element(ComposeSummary);
+            });
+        }
+
+        void ComposeCalcadosTable(IContainer container)
+        {
+            var headerStyle = TextStyle.Default.SemiBold();
+            container.Column(column =>
+            {
+                column.Item().BorderBottom(1).PaddingBottom(5).Text("Calçados").FontSize(16).SemiBold();
+                column.Item().PaddingTop(10).Table(table =>
+                {
+                    table.ColumnsDefinition(columns =>
+                    {
+                        columns.RelativeColumn(3); // Nome
+                        columns.RelativeColumn(2); // Marca
+                        columns.ConstantColumn(60); // Tamanho
+                        columns.ConstantColumn(80); // Quantidade
+                        columns.RelativeColumn(2); // Preço
+                    });
+                    table.Header(header =>
+                    {
+                        header.Cell().Text("Nome do Produto").Style(headerStyle);
+                        header.Cell().Text("Marca").Style(headerStyle);
+                        header.Cell().AlignCenter().Text("Tam.").Style(headerStyle);
+                        header.Cell().AlignCenter().Text("Qtd.").Style(headerStyle);
+                        header.Cell().AlignRight().Text("Preço Unit.").Style(headerStyle);
+                    });
+                    foreach (var item in _calcados)
+                    {
+                        table.Cell().Text(item.nome);
+                        table.Cell().Text(item.marca);
+                        table.Cell().AlignCenter().Text(item.tamanho);
+                        table.Cell().AlignCenter().Text($"{item.quant} un.");
+                        table.Cell().AlignRight().Text($"R$ {item.preco:N2}");
+                    }
+                });
+            });
+        }
+
+        void ComposeAcessoriosTable(IContainer container)
+        {
+            var headerStyle = TextStyle.Default.SemiBold();
+            container.Column(column =>
+            {
+                column.Item().BorderBottom(1).PaddingBottom(5).Text("Acessórios").FontSize(16).SemiBold();
+                column.Item().PaddingTop(10).Table(table =>
+                {
+                    table.ColumnsDefinition(columns =>
+                    {
+                        columns.RelativeColumn(3); // Nome
+                        columns.RelativeColumn(2); // Tipo
+                        columns.ConstantColumn(80); // Quantidade
+                        columns.RelativeColumn(2); // Preço
+                    });
+                    table.Header(header =>
+                    {
+                        header.Cell().Text("Nome do Produto").Style(headerStyle);
+                        header.Cell().Text("Tipo").Style(headerStyle);
+                        header.Cell().AlignCenter().Text("Qtd.").Style(headerStyle);
+                        header.Cell().AlignRight().Text("Preço Unit.").Style(headerStyle);
+                    });
+                    foreach (var item in _acessorios)
+                    {
+                        table.Cell().Text(item.nome);
+                        table.Cell().Text(item.tipo);
+                        table.Cell().AlignCenter().Text($"{item.quant} un.");
+                        table.Cell().AlignRight().Text($"R$ {item.preco:N2}");
+                    }
+                });
+            });
+        }
+
+        void ComposeSummary(IContainer container)
+        {
+            float valorTotalCalcados = _calcados.Sum(c => c.quant * c.preco);
+            float valorTotalAcessorios = _acessorios.Sum(a => a.quant * a.preco);
+            float valorTotalEstoque = valorTotalCalcados + valorTotalAcessorios;
+            int totalItens = _calcados.Sum(c => c.quant) + _acessorios.Sum(a => a.quant);
+
+            container.AlignRight().PaddingTop(30).Column(column =>
+            {
+                column.Item().Text($"Valor Total em Calçados: R$ {valorTotalCalcados:N2}").SemiBold();
+                column.Item().Text($"Valor Total em Acessórios: R$ {valorTotalAcessorios:N2}").SemiBold();
+                column.Item().PaddingTop(10).Background(Colors.Grey.Lighten2).Padding(10)
+                    .Text($"VALOR TOTAL DO ESTOQUE: R$ {valorTotalEstoque:N2} ({totalItens} itens)").Bold().FontSize(14);
+            });
+        }
+    }
+
+
+    // ===================================================================
+    // CLASSE DO DOCUMENTO PDF (MOVIDA PARA FORA DA CLASSE PROGRAM)
+    // ===================================================================
+    internal class RelatorioVendasDocument : IDocument
+    {
+        private readonly List<Program.Venda> _vendas;
+
+        public RelatorioVendasDocument(List<Program.Venda> vendas)
+        {
+            _vendas = vendas;
+        }
+
+        // Método exigido pela interface IDocument
+        public DocumentMetadata GetMetadata() => DocumentMetadata.Default;
+
+        public void Compose(IDocumentContainer container)
+        {
+            container
+                .Page(page =>
+                {
+                    page.Margin(50);
+
+                    page.Header().Element(ComposeHeader);
+                    page.Content().Element(ComposeContent);
+
+                    // Rodapé melhorado
+                    page.Footer().AlignCenter().Text(x =>
+                    {
+                        x.Span("Página ");
+                        x.CurrentPageNumber();
+                        x.Span(" de ");
+                        x.TotalPages();
+                    });
+                });
+        }
+
+        void ComposeHeader(IContainer container)
+        {
+            var tituloStyle = TextStyle.Default.FontSize(20).SemiBold().FontColor(Colors.Blue.Medium);
+
+            container.Row(row =>
+            {
+                row.RelativeItem().Column(column =>
+                {
+                    column.Item().Text("Top Calçados").SemiBold().FontSize(24).FontColor(Colors.Blue.Darken4);
+                    column.Item().Text("Relatório de Vendas").Style(tituloStyle);
+                    column.Item().Text($"Gerado em: {DateTime.Now:dd/MM/yyyy HH:mm:ss}").FontSize(10);
+                });
+            });
+        }
+
+        void ComposeContent(IContainer container)
+        {
+            container.PaddingVertical(40).Column(column =>
+            {
+                column.Spacing(25); // Espaçamento entre as tabelas
+
+                // Tabela para Calçados (categoria "Calçado", no singular)
+                column.Item().Element(c => ComposeCategoryTable(c, "Calçado"));
+
+                // Tabela para Acessórios (categoria "Acessório", no singular)
+                column.Item().Element(c => ComposeCategoryTable(c, "Acessório"));
+
+                // Sumário Total
+                column.Item().PaddingTop(20).AlignRight().Element(ComposeTotal);
+            });
+        }
+
+        void ComposeCategoryTable(IContainer container, string categoria)
+        {
+            var headerStyle = TextStyle.Default.SemiBold();
+            // Lógica de busca melhorada para não diferenciar maiúsculas/minúsculas
+            var vendasDaCategoria = _vendas.Where(v => v.categoria.Equals(categoria, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            // Se não houver vendas para esta categoria, não desenha nada
+            if (!vendasDaCategoria.Any()) return;
+
+            float subtotal = vendasDaCategoria.Sum(v => v.quantidade * v.precoUnitario);
+
+            container.Column(column =>
+            {
+                // Título da Categoria (adiciona 's' para ficar no plural)
+                column.Item().BorderBottom(1).PaddingBottom(5).Text(categoria + "s").FontSize(16).SemiBold();
+
+                column.Item().PaddingTop(10).Table(table =>
+                {
+                    table.ColumnsDefinition(columns =>
+                    {
+                        columns.RelativeColumn(3);    // Produto
+                        columns.RelativeColumn(1);    // Qtd
+                        columns.RelativeColumn(1.5f); // Preço Unit.
+                        columns.RelativeColumn(1.5f); // Total
+                        columns.RelativeColumn(2);    // Data
+                        columns.RelativeColumn(2);    // Vendedor (coluna adicionada)
+                    });
+
+                    // Cabeçalho da Tabela
+                    table.Header(header =>
+                    {
+                        header.Cell().Text("Produto").Style(headerStyle);
+                        header.Cell().AlignCenter().Text("Qtd.").Style(headerStyle);
+                        header.Cell().AlignRight().Text("Preço Unit.").Style(headerStyle);
+                        header.Cell().AlignRight().Text("Total").Style(headerStyle);
+                        header.Cell().AlignCenter().Text("Data").Style(headerStyle);
+                        header.Cell().Text("Vendedor").Style(headerStyle);
+                    });
+
+                    // Itens da Tabela
+                    foreach (var item in vendasDaCategoria)
+                    {
+                        table.Cell().Text(item.nomeProduto);
+                        // CORREÇÃO: Convertendo o número para string
+                        table.Cell().AlignCenter().Text(item.quantidade.ToString());
+                        table.Cell().AlignRight().Text($"R$ {item.precoUnitario:N2}");
+                        table.Cell().AlignRight().Text($"R$ {(item.quantidade * item.precoUnitario):N2}");
+                        table.Cell().AlignCenter().Text(item.data);
+                        table.Cell().Text(item.vendedor);
+                    }
+                });
+
+                // Subtotal
+                column.Item().AlignRight().PaddingTop(5).Text($"Subtotal ({categoria}s): R$ {subtotal:N2}").SemiBold();
+            });
+        }
+
+        void ComposeTotal(IContainer container)
+        {
+            float totalGeral = _vendas.Sum(v => v.quantidade * v.precoUnitario);
+
+            container.Background(Colors.Grey.Lighten2).Padding(10).Column(column =>
+            {
+                column.Item().AlignRight().Text($"TOTAL GERAL DE VENDAS: R$ {totalGeral:N2}").FontSize(14).Bold();
+            });
+        }
+    }
+
+
     internal class Program
     {
         // Define os caminhos dos arquivos de dados.
@@ -130,7 +417,7 @@ namespace Listacomstruct
         static void ImprimirCabecalho(string titulo)
         {
             Console.ForegroundColor = ConsoleColor.DarkYellow;
-            int larguraTotal = Console.WindowWidth - 1;
+            int larguraTotal = Console.WindowWidth > 0 ? Console.WindowWidth - 1 : 80;
             if (titulo.Length > larguraTotal - 4)
             {
                 titulo = titulo.Substring(0, larguraTotal - 4);
@@ -145,8 +432,9 @@ namespace Listacomstruct
 
         static void ImprimirCentralizado(string texto)
         {
-            int espacoEsquerda = (Console.WindowWidth - texto.Length) / 2;
-            Console.WriteLine(texto.PadLeft((espacoEsquerda > 0 ? espacoEsquerda : 0) + texto.Length));
+            int larguraConsole = Console.WindowWidth > 0 ? Console.WindowWidth : 80;
+            int espacoEsquerda = (larguraConsole - texto.Length) / 2;
+            Console.WriteLine(texto.PadLeft(espacoEsquerda + texto.Length));
         }
 
         static string LerString(string prompt, bool permiteVazio = false)
@@ -296,7 +584,7 @@ namespace Listacomstruct
                 .Select(p => new Usuario(p[0], p[1], p[2]))
                 .ToList();
 
-            if (!usuarios.Any())
+            if (!usuarios.Any(u => u.Role == "Admin")) // Garante que sempre haverá um admin
             {
                 usuarios.Add(new Usuario("admin", "admin", "Admin"));
                 SalvarUsuarios(usuarios);
@@ -594,7 +882,7 @@ namespace Listacomstruct
                         var acessorio = la[index];
                         acessorio.quant -= quantidadeVendida;
                         la[index] = acessorio;
-                        lv.Add(new Venda(acessorio.nome, "Acessório", quantidadeVendida, acessorio.preco, DateTime.Now.ToString("dd/MM/yyyy"), u.Username));
+                        lv.Add(new Venda(acessorio.nome, "Acessório", quantidadeVendida, acessorio.preco, DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss"), u.Username));
                         SalvarAcessorios(la);
                     }
                 }
@@ -824,18 +1112,38 @@ namespace Listacomstruct
             Console.Clear();
             ImprimirCabecalho("CADASTRAR NOVO USUÁRIO");
 
-            string username = LerString("Username:");
-            if (lu.Any(usr => usr.Username.Equals(username, StringComparison.OrdinalIgnoreCase)))
+            string username;
+            while (true)
             {
+                username = LerString("Username:");
+                if (!lu.Any(usr => usr.Username.Equals(username, StringComparison.OrdinalIgnoreCase)))
+                {
+                    break;
+                }
                 Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine("Este nome de usuário já existe!");
+                Console.WriteLine("Este nome de usuário já existe! Tente outro.");
                 Console.ResetColor();
-                AguardarEnter();
-                return;
             }
 
             string password = LerString("Senha:");
-            string role = LerInteiro("Função (1=Admin, 2=Vendedor):") == 1 ? "Admin" : "Vendedor";
+            string role;
+            while (true)
+            {
+                string roleInput = LerString("Função (1=Admin, 2=Vendedor):");
+                if (roleInput == "1")
+                {
+                    role = "Admin";
+                    break;
+                }
+                if (roleInput == "2")
+                {
+                    role = "Vendedor";
+                    break;
+                }
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.WriteLine("Opção inválida. Digite 1 ou 2.");
+                Console.ResetColor();
+            }
 
             lu.Add(new Usuario(username, password, role));
             SalvarUsuarios(lu);
@@ -862,57 +1170,16 @@ namespace Listacomstruct
             while (tentativas < 3)
             {
                 Console.Clear();
-                int larguraAnterior = Console.WindowWidth;
-                int alturaAnterior = Console.WindowHeight;
-
                 ImprimirCabecalho("SISTEMA DE GESTÃO DE ESTOQUE E VENDAS - TOP CALÇADOS");
                 Console.ForegroundColor = ConsoleColor.Cyan;
                 ImprimirCentralizado("BEM-VINDO! FAÇA O LOGIN PARA CONTINUAR");
                 Console.ResetColor();
                 Console.WriteLine();
 
-                int larguraPainel = 50;
-                int alturaPainel = 5;
-                int margemEsquerda = (Console.WindowWidth - larguraPainel) / 2;
-                margemEsquerda = Math.Max(0, margemEsquerda);
-                int topoPainel = Console.CursorTop + 1;
-
-                try
-                {
-                    Console.SetCursorPosition(margemEsquerda, topoPainel);
-                    Console.WriteLine($"╔{new string('═', larguraPainel - 2)}╗");
-                    Console.SetCursorPosition(margemEsquerda, topoPainel + 1);
-                    Console.WriteLine($"║{new string(' ', larguraPainel - 2)}║");
-                    Console.SetCursorPosition(margemEsquerda, topoPainel + 2);
-                    Console.WriteLine($"║{new string(' ', larguraPainel - 2)}║");
-                    Console.SetCursorPosition(margemEsquerda, topoPainel + 3);
-                    Console.WriteLine($"╚{new string('═', larguraPainel - 2)}╝");
-
-                    Console.SetCursorPosition(margemEsquerda + 4, topoPainel + 1);
-                    Console.Write("Usuário: ");
-                }
-                catch (Exception) { continue; }
-
-                string username = Console.ReadLine();
-                if (Console.WindowWidth != larguraAnterior || Console.WindowHeight != alturaAnterior)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    Console.SetCursorPosition(margemEsquerda + 4, topoPainel + 2);
-                    Console.Write("Senha:   ");
-                }
-                catch (Exception) { continue; }
-
+                string username = LerString("Usuário:");
+                Console.Write($"{"Senha:",-15}");
                 string password = LerSenha();
-                if (Console.WindowWidth != larguraAnterior || Console.WindowHeight != alturaAnterior)
-                {
-                    continue;
-                }
-
-                Console.SetCursorPosition(0, topoPainel + alturaPainel);
+                Console.WriteLine();
 
                 Usuario? usuarioEncontrado = lu.FirstOrDefault(usr => usr.Username.Equals(username, StringComparison.OrdinalIgnoreCase) && usr.Password == password);
 
@@ -948,6 +1215,102 @@ namespace Listacomstruct
             return null;
         }
 
+        static void GerarRelatorioVendasPDF(List<Venda> lv)
+        {
+            Console.Clear();
+            ImprimirCabecalho("GERAR RELATÓRIO DE VENDAS EM PDF");
+
+            if (!lv.Any())
+            {
+                Console.WriteLine("Não há vendas registradas para gerar um relatório.");
+                AguardarEnter();
+                return;
+            }
+
+            string caminhoDesktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            string nomeArquivo = $"RelatorioVendas_{DateTime.Now:yyyyMMdd_HHmmss}.pdf";
+            string caminhoCompleto = Path.Combine(caminhoDesktop, nomeArquivo);
+
+            try
+            {
+                // CORREÇÃO: Adicionar a licença da comunidade é obrigatório
+                QuestPDF.Settings.License = LicenseType.Community;
+
+                var document = new RelatorioVendasDocument(lv);
+                document.GeneratePdf(caminhoCompleto);
+
+                Console.ForegroundColor = ConsoleColor.Green;
+                Console.WriteLine("\nPDF gerado com sucesso!");
+                Console.WriteLine($"Salvo em: {caminhoCompleto}");
+                Console.ResetColor();
+
+                Console.Write("\nDeseja abrir o arquivo agora? (s/n): ");
+                if (Console.ReadKey().KeyChar.ToString().ToLower() == "s")
+                {
+                    // Usa o System.Diagnostics.Process para abrir o arquivo
+                    Process.Start(new ProcessStartInfo(caminhoCompleto) { UseShellExecute = true });
+                }
+                Console.WriteLine();
+            }
+            catch (Exception ex)
+            {
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.WriteLine($"\nOcorreu um erro ao gerar o PDF: {ex.Message}");
+                Console.ResetColor();
+            }
+
+            AguardarEnter();
+        }
+
+        static void GerarRelatorioEstoquePDF(List<Calcado> lc, List<Acessorio> la)
+        {
+            Console.Clear();
+            ImprimirCabecalho("GERAR RELATÓRIO DE ESTOQUE EM PDF");
+
+            if (!lc.Any() && !la.Any())
+            {
+                Console.WriteLine("Não há itens no estoque para gerar um relatório.");
+                AguardarEnter();
+                return;
+            }
+
+            string caminhoDesktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            string nomeArquivo = $"RelatorioEstoque_{DateTime.Now:yyyyMMdd_HHmmss}.pdf";
+            string caminhoCompleto = Path.Combine(caminhoDesktop, nomeArquivo);
+
+            try
+            {
+                QuestPDF.Settings.License = LicenseType.Community;
+
+                // Usando o novo "molde" que acabamos de criar
+                var document = new RelatorioEstoqueDocument(lc, la);
+                document.GeneratePdf(caminhoCompleto);
+
+                Console.ForegroundColor = ConsoleColor.Green;
+                Console.WriteLine("\nPDF do estoque gerado com sucesso!");
+                Console.WriteLine($"Salvo em: {caminhoCompleto}");
+                Console.ResetColor();
+
+                Console.Write("\nDeseja abrir o arquivo agora? (s/n): ");
+                if (Console.ReadKey().KeyChar.ToString().ToLower() == "s")
+                {
+                    Process.Start(new ProcessStartInfo(caminhoCompleto) { UseShellExecute = true });
+                }
+                Console.WriteLine();
+            }
+            catch (Exception ex)
+            {
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.WriteLine($"\nOcorreu um erro ao gerar o PDF: {ex.Message}");
+                Console.ResetColor();
+            }
+
+            AguardarEnter();
+        }
+
+
+
+
         static void Main(string[] args)
         {
             Console.Title = "Top Calçados - Sistema de Gestão";
@@ -959,67 +1322,90 @@ namespace Listacomstruct
 
             if (usuarioLogado.HasValue)
             {
-                string escolha;
+                string escolha = "";
                 do
                 {
                     Console.Clear();
-                    ImprimirCabecalho($"MENU PRINCIPAL (Usuário: {usuarioLogado.Value.Username})");
-                    Console.WriteLine("[1] Cadastrar Produto");
-                    Console.WriteLine("[2] Realizar Venda");
-                    Console.WriteLine("[3] Editar Produto");
-                    Console.WriteLine("[4] Consultar ou Excluir Produto");
-                    Console.WriteLine("[5] Imprimir Estoque Completo");
-                    Console.WriteLine("[6] Imprimir Relatório de Vendas");
+                    Console.CursorVisible = false;
+
+                    int largura = Console.WindowWidth > 81 ? Console.WindowWidth : 81;
+                    int larguraUI = largura - 1;
+
+                    // ==========================================================
+                    // LAYOUT DO CABEÇALHO CORRIGIDO
+                    // ==========================================================
+                    #region Desenhar Layout Estático
+                    Console.ForegroundColor = ConsoleColor.DarkYellow;
+                    Console.WriteLine("╔" + new string('═', larguraUI - 2) + "╗");
+                    string titulo = "TOP CALÇADOS - SISTEMA DE GESTÃO";
+                    Console.WriteLine("║" + titulo.PadLeft((larguraUI - 2 + titulo.Length) / 2).PadRight(larguraUI - 2) + "║");
+                    Console.WriteLine("╠" + new string('═', 40) + "╦" + new string('═', larguraUI - 43) + "╣");
+
+                    // ALTERAÇÃO 1: Unificar as informações do usuário e da data/hora em uma única linha.
+                    string infoUsuario = $" Usuário: {usuarioLogado.Value.Username}";
+                    string infoData = $" Data: {DateTime.Now:dd/MM/yyyy HH:mm:ss}";
+                    Console.WriteLine("║" + infoUsuario.PadRight(40) + "║" + infoData.PadRight(larguraUI - 43) + "║");
+
+                    Console.WriteLine("╚" + new string('═', 40) + "╩" + new string('═', larguraUI - 43) + "╝");
+                    Console.ResetColor();
+
+                    // O corpo do menu não depende da largura, então continua igual
+                    Console.SetCursorPosition(2, 7); Console.ForegroundColor = ConsoleColor.White;
+                    Console.WriteLine("[ OPERAÇÕES ]"); Console.SetCursorPosition(2, 8);
+                    Console.WriteLine("─────────────────"); Console.SetCursorPosition(38, 7);
+                    Console.WriteLine("[ RELATÓRIOS E GESTÃO ]"); Console.SetCursorPosition(38, 8);
+                    Console.WriteLine("──────────────────────────────"); Console.SetCursorPosition(2, 10);
+                    Console.WriteLine("[1] Cadastrar Produto"); Console.SetCursorPosition(2, 11);
+                    Console.WriteLine("[2] Realizar Venda"); Console.SetCursorPosition(2, 12);
+                    Console.WriteLine("[3] Editar Produto"); Console.SetCursorPosition(2, 13);
+                    Console.WriteLine("[4] Consultar ou Excluir"); Console.SetCursorPosition(38, 10);
+                    Console.WriteLine("[5] Imprimir Estoque (Console)"); Console.SetCursorPosition(38, 11);
+                    Console.WriteLine("[6] Imprimir Vendas (Console)"); Console.SetCursorPosition(38, 12);
+                    Console.ForegroundColor = ConsoleColor.Cyan; Console.WriteLine("[9] Gerar Estoque (PDF)");
+                    Console.SetCursorPosition(38, 13); Console.WriteLine("[8] Gerar Vendas (PDF)");
+                    Console.ResetColor();
                     if (usuarioLogado.Value.Role == "Admin")
                     {
-                        Console.ForegroundColor = ConsoleColor.Magenta;
-                        Console.WriteLine("[7] Gerenciar Usuários (Admin)");
-                        Console.ResetColor();
+                        Console.SetCursorPosition(38, 14); Console.ForegroundColor = ConsoleColor.Magenta;
+                        Console.WriteLine("[7] Gerenciar Usuários (Admin)"); Console.ResetColor();
                     }
-                    Console.WriteLine("\n[0] Sair do Sistema");
-                    Console.Write("\nEscolha a operação desejada: ");
-                    escolha = Console.ReadLine();
+                    Console.SetCursorPosition(2, 16); Console.WriteLine("[0] Sair do Sistema");
+
+                    // ÁREA DE INPUT (usando 'larguraUI')
+                    Console.ForegroundColor = ConsoleColor.DarkYellow;
+                    Console.SetCursorPosition(0, 18);
+                    Console.Write("╔" + new string('═', larguraUI - 2) + "╗");
+                    Console.SetCursorPosition(0, 19);
+                    Console.Write("║ Escolha uma opção: " + new string(' ', larguraUI - 23) + " ║");
+                    Console.SetCursorPosition(0, 20);
+                    Console.Write("╚" + new string('═', larguraUI - 2) + "╝");
+                    Console.ResetColor();
+                    #endregion
+
+                    // O loop interno agora serve apenas para capturar a entrada do usuário
+                    Console.SetCursorPosition(21, 19);
+                    Console.CursorVisible = true;
+                    escolha = Console.ReadLine(); // Simplificado para leitura direta
+                    Console.CursorVisible = false;
+
+                    if (escolha == "0") break;
 
                     switch (escolha)
                     {
-                        case "1":
-                            MenuCadastro(listaDeCalcados, listaDeAcessorios);
-                            break;
-                        case "2":
-                            MenuVenda(listaDeCalcados, listaDeAcessorios, listaDeVendas, usuarioLogado.Value);
-                            break;
-                        case "3":
-                            MenuEdicao(listaDeCalcados, listaDeAcessorios);
-                            break;
-                        case "4":
-                            MenuConsultaExclusao(listaDeCalcados, listaDeAcessorios);
-                            break;
-                        case "5":
-                            ImprimirRelatorioEstoque(listaDeCalcados, listaDeAcessorios);
-                            break;
-                        case "6":
-                            ImprimirRelatorioVendas(listaDeVendas);
-                            break;
-                        case "7":
-                            if (usuarioLogado.Value.Role == "Admin")
-                            {
-                                GerenciarUsuarios(listaDeUsuarios);
-                            }
-                            else
-                            {
-                                Console.ForegroundColor = ConsoleColor.Red;
-                                Console.WriteLine("Acesso negado!");
-                                Console.ResetColor();
-                                AguardarEnter();
-                            }
-                            break;
-                        case "0":
-                            break;
+                        case "1": MenuCadastro(listaDeCalcados, listaDeAcessorios); break;
+                        case "2": MenuVenda(listaDeCalcados, listaDeAcessorios, listaDeVendas, usuarioLogado.Value); break;
+                        case "3": MenuEdicao(listaDeCalcados, listaDeAcessorios); break;
+                        case "4": MenuConsultaExclusao(listaDeCalcados, listaDeAcessorios); break;
+                        case "5": ImprimirRelatorioEstoque(listaDeCalcados, listaDeAcessorios); break;
+                        case "6": ImprimirRelatorioVendas(listaDeVendas); break;
+                        case "7": if (usuarioLogado.Value.Role == "Admin") GerenciarUsuarios(listaDeUsuarios); break;
+                        case "8": GerarRelatorioVendasPDF(listaDeVendas); break;
+                        case "9": GerarRelatorioEstoquePDF(listaDeCalcados, listaDeAcessorios); break;
                         default:
+                            Console.SetCursorPosition(21, 19);
                             Console.ForegroundColor = ConsoleColor.Red;
-                            Console.WriteLine("\nOpção inválida!");
-                            Console.ResetColor();
-                            AguardarEnter();
+                            Console.Write("Opção inválida!");
+                            Thread.Sleep(1500);
                             break;
                     }
                 } while (escolha != "0");
